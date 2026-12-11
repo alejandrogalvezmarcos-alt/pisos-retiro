@@ -80,6 +80,7 @@
     </select>
     <label class="chk"><input type="checkbox" id="fExt"> Solo exterior</label>
     <label class="chk"><input type="checkbox" id="fAsc"> Solo con ascensor</label>
+    <label class="chk"><input type="checkbox" id="fSinPlanta" checked> Incluir planta sin indicar</label>
     <label class="chk"><input type="checkbox" id="fExacta"> Solo ubicación exacta</label>
     <label>Portal</label>
     <div class="chips" id="fPortal"></div>
@@ -120,7 +121,8 @@ function pass(p) {
   if (h === '2' && p.hab !== 2) return false;
   if (h === '1' && p.hab !== 1) return false;
   const pl = +$('fPlanta').value;
-  if (pl > 0 && !(p.planta_num != null && p.planta_num >= pl)) return false;
+  if (pl > 0 && p.planta_num == null && !$('fSinPlanta').checked) return false;
+  if (pl > 0 && p.planta_num != null && p.planta_num < pl) return false;
   const t = $('fTemp').value;
   if (t === 'larga' && p.temporada) return false;
   if (t === 'temp' && !p.temporada) return false;
@@ -128,7 +130,7 @@ function pass(p) {
   if ($('fAsc').checked && p.ascensor !== true) return false;
   if ($('fExacta').checked && p.ubicacion_aproximada) return false;
   const portals = [...document.querySelectorAll('#fPortal input:checked')].map(i => i.value);
-  if (!portals.includes(p.portal)) return false;
+  if (![p.portal, ...(p.tambien_en || []).map(t => t.portal)].some(x => portals.includes(x))) return false;
   return true;
 }
 
@@ -144,6 +146,7 @@ function card(p) {
   if (p.exterior === false) tags.push('<span class="tag">Interior</span>');
   if (p.ascensor === true) tags.push('<span class="tag">Ascensor</span>');
   if (p.ascensor === false) tags.push('<span class="tag w">Sin ascensor</span>');
+  if (p.planta_num == null) tags.push('<span class="tag w">Planta sin indicar</span>');
   if (p.garaje) tags.push('<span class="tag">Garaje</span>');
   el.innerHTML = `
     <div class="ph">
@@ -157,6 +160,7 @@ function card(p) {
       <div><strong>${p.hab} hab · ${p.m2 ?? '?'} m² · ${p.planta || 'planta ?'}</strong></div>
       <div class="meta">${p.calle || p.titulo} · ${p.barrio}</div>
       <div class="tags">${tags.join('')}</div>
+      ${p.tambien_en?.length ? `<div class="meta">También en: ${p.tambien_en.map(t => `<a href="${t.url}" target="_blank" rel="noopener">${t.portal}</a>`).join(', ')}</div>` : ''}
       <a class="go" href="${p.url}" target="_blank" rel="noopener">Ver anuncio en ${p.portal} ↗</a>
     </div>`;
   const img = el.querySelector('img'), cnt = el.querySelector('.cnt');
@@ -198,7 +202,7 @@ async function load() {
   const data = await r.json();
   ALL = data.listings;
   const d = new Date(data.comprobado);
-  $('stamp').textContent = `${ALL.length} anuncios activos comprobados el ${d.toLocaleDateString('es-ES')} a las ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · fuentes: ${data.portales.join(', ')}`;
+  $('stamp').textContent = `${ALL.length} pisos activos (sin duplicados) comprobados el ${d.toLocaleDateString('es-ES')} a las ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · fuentes: ${data.portales.join(', ')}`;
   $('fPortal').innerHTML = data.portales.map(p => `<label><input type="checkbox" value="${p}" checked> ${p}</label>`).join('');
   document.querySelectorAll('aside input, aside select, #sort').forEach(e => e.addEventListener('input', render));
   render();

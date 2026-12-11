@@ -107,9 +107,99 @@ def from_idealista(raw, cache):
             "ubicacion_aproximada": bool(d.get("aprox")),
             "lat": lat, "lon": lon, "minutos": minutos,
             "fotos": best_photos(d.get("fotos", [])),
-            "fecha": raw["fecha"],
+            "fecha": raw["fecha"], "tambien_en": [],
         })
     return out
+
+
+def mk(portal, id_, url, *, precio, hab, m2, lat, lon, cache, raw, titulo=None, calle=None, barrio=None,
+       planta_txt="", exterior=None, ascensor=None, garaje=False, temporada=False, aprox=False, fotos=()):
+    planta, planta_num = planta_info(planta_txt or "")
+    if planta and exterior is not None:
+        planta += " ext." if exterior else " int."
+    minutos = walk_minutes(lat, lon, cache) if lat else None
+    return {"id": f"{portal}-{id_}", "portal": portal, "url": url, "titulo": titulo, "calle": calle,
+            "barrio": barrio, "precio": precio, "hab": hab, "m2": m2 or None, "planta": planta,
+            "planta_num": planta_num, "exterior": exterior, "ascensor": ascensor, "garaje": bool(garaje),
+            "temporada": bool(temporada), "ubicacion_aproximada": bool(aprox), "lat": lat, "lon": lon,
+            "minutos": minutos, "fotos": list(fotos)[:15], "fecha": raw["fecha"], "tambien_en": []}
+
+
+TEMP_RE = re.compile(r"temporada|temporal|meses de estancia|estancia m[aá]xima|estancia m[ií]nima|por meses", re.I)
+FC_FLOOR = {1: "Sótano", 2: "Semisótano", 3: "Bajo", 4: "Entreplanta", 5: "1ª planta"}  # 5 = principal
+
+
+def from_fotocasa(raw, cache):
+    out = []
+    for o in raw["items"]:
+        f = o.get("floor")
+        ptxt = FC_FLOOR.get(f, f"{f - 5}ª planta" if f and f > 5 else "")
+        out.append(mk("fotocasa", o["id"], o["url"], precio=o["precio"], hab=o.get("hab"), m2=o.get("m2"),
+                      lat=o["lat"], lon=o["lon"], cache=cache, raw=raw, barrio=o.get("barrio"),
+                      titulo="Calle no indicada", planta_txt=ptxt,
+                      exterior=True if o.get("ext") else None, ascensor=True if o.get("asc") else None,
+                      garaje=o.get("garaje"), temporada=o.get("temp") or TEMP_RE.search(o.get("desc") or ""),
+                      aprox=not o.get("acc"), fotos=o.get("fotos", [])))
+    return out
+
+
+def from_pisoscom(raw, cache):
+    out = []
+    for o in raw["items"]:
+        feat = " · ".join(o.get("feat", []))
+        low = feat.lower()
+        hab = num(next((x for x in o["feat"] if x.startswith("Habitaciones:")), "")) or 0
+        m2 = num(next((x for x in o["feat"] if x.startswith("Superficie construida")), ""))
+        calle = re.sub(r"^.*? en alquiler en ", "", o.get("titulo") or "")
+        sub = o.get("sub") or ""
+        out.append(mk("pisos.com", re.search(r"-(\d+)_", o["url"]).group(1), o["url"], precio=num(o["precio"]),
+                      hab=hab, m2=m2, lat=o["lat"], lon=o["lon"], cache=cache, raw=raw,
+                      titulo=o.get("titulo"), calle=calle, barrio=sub.split(" (")[0],
+                      planta_txt=next((x for x in o["feat"] if x.startswith("Planta:")), "").replace("Planta: ", "") + " planta"
+                                 if any(x.startswith("Planta:") for x in o["feat"]) else (o.get("desc") or "")[:0],
+                      exterior=True if "exterior" in low else False if "interior" in low else None,
+                      ascensor=True if "ascensor" in low else None, garaje="garaje" in low,
+                      temporada=o.get("temp") or "temporada" in low or TEMP_RE.search(o.get("desc") or ""),
+                      aprox=o.get("circle") == "True", fotos=o.get("fotos", [])))
+    return out
+
+
+def from_enalquiler(raw, cache):
+    out = []
+    for o in raw["items"]:
+        txt = " ".join([o.get("titulo") or "", o.get("desc") or ""])
+        out.append(mk("enalquiler", re.search(r"_(\d+)\.html", o["url"]).group(1), o["url"], precio=o["precio"],
+                      hab=o["hab"], m2=o.get("m2"), lat=o["lat"], lon=o["lon"], cache=cache, raw=raw,
+                      titulo=o.get("titulo"), planta_txt=txt,
+                      exterior=True if re.search(r"\bexterior", txt, re.I) else None,
+                      ascensor=True if re.search(r"ascensor", txt, re.I) else None,
+                      garaje=re.search(r"garaje", txt, re.I), temporada=TEMP_RE.search(txt),
+                      fotos=o.get("fotos", [])))
+    return out
+
+
+def from_spotahome(raw, cache):
+    out = []
+    for o in raw["items"]:
+        hashes = list(dict.fromkeys(f.rsplit(".", 1)[0] for f in o.get("fotos", [])))
+        fotos = [f"https://photos.spotahome.com/pt_640_480/{h}.jpg" for h in hashes]
+        out.append(mk("spotahome", o["id"], o["url"], precio=o["precio"], hab=o["hab"], m2=o.get("m2"),
+                      lat=o["lat"], lon=o["lon"], cache=cache, raw=raw, titulo=o.get("name"), calle=o.get("addr"),
+                      temporada=True, fotos=fotos))  # la planta no es fiable en el texto de Spotahome
+    return out
+
+
+PARSERS = {"idealista": from_idealista, "fotocasa": from_fotocasa, "pisos.com": from_pisoscom,
+           "enalquiler": from_enalquiler, "spotahome": from_spotahome}
+PRIORIDAD = list(PARSERS)  # si un piso sale en varios portales, se muestra la ficha del primero
+
+
+def same_flat(a, b):
+    if a["precio"] != b["precio"] or not a["lat"] or not b["lat"]:
+        return False
+    if a["m2"] and b["m2"] and abs(a["m2"] - b["m2"]) > 3:
+        return False
+    return haversine((a["lat"], a["lon"]), (b["lat"], b["lon"])) < 150
 
 
 def main(paths):
@@ -117,20 +207,30 @@ def main(paths):
     listings, portales, fechas = [], [], []
     for p in paths:
         raw = json.loads(Path(p).read_text())
-        print(f"{p}: {len(raw['list'])} anuncios en listado")
-        if raw["portal"] == "idealista":
-            listings += from_idealista(raw, cache)
+        n_before = len(listings)
+        listings += [l for l in PARSERS[raw["portal"]](raw, cache)
+                     if l["precio"] and l["precio"] <= 1500 and (l["minutos"] is None or l["minutos"] <= MAX_MIN)]
+        print(f"{p}: {len(listings) - n_before} anuncios ≤1.500 € y ≤{MAX_MIN} min")
         portales.append(raw["portal"]); fechas.append(raw["fecha"])
-    # dedupe entre portales
-    uniq = {}
+    # deduplicar: mismo precio, m² ±3 y <150 m → mismo piso en otro portal
+    listings.sort(key=lambda l: PRIORIDAD.index(l["portal"]))
+    uniq = []
     for l in listings:
-        k = (l["precio"], l["m2"], (l["calle"] or "").lower().split(",")[0])
-        uniq.setdefault(k, l)
-    listings = list(uniq.values())
+        dup = next((u for u in uniq if u["portal"] != l["portal"] and same_flat(u, l)), None)
+        if dup:
+            dup["tambien_en"].append({"portal": l["portal"], "url": l["url"]})
+            for k in ("planta", "planta_num", "exterior", "ascensor", "calle"):
+                if dup.get(k) is None and l.get(k) is not None:
+                    dup[k] = l[k]
+            if len(dup["fotos"]) < len(l["fotos"]):
+                dup["fotos"] = l["fotos"]
+        else:
+            uniq.append(l)
     CACHE.write_text(json.dumps(cache))
+    portales = [p for p in PRIORIDAD if p in portales]
     (ROOT / "data" / "listings.json").write_text(json.dumps(
-        {"comprobado": min(fechas), "portales": portales, "listings": listings}, ensure_ascii=False, indent=1))
-    print(f"→ data/listings.json: {len(listings)} anuncios (≤{MAX_MIN} min)")
+        {"comprobado": min(fechas), "portales": portales, "listings": uniq}, ensure_ascii=False, indent=1))
+    print(f"→ data/listings.json: {len(uniq)} pisos únicos ({len(listings) - len(uniq)} duplicados entre portales)")
 
 
 if __name__ == "__main__":
