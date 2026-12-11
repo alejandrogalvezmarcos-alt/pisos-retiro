@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pisos a ≤15 min del gimnasio · Retiro</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --mut:#6b6b70; --acc:#0f766e; --warn:#b45309; --line:#e4e2dc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:16px 20px 8px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--mut); font-size:13px; }
+  .layout { display:grid; grid-template-columns: 280px 1fr; gap:16px; padding:8px 20px 40px; }
+  aside { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; align-self:start; position:sticky; top:12px; }
+  aside label { display:block; font-size:13px; color:var(--mut); margin:12px 0 4px; }
+  aside input[type=range] { width:100%; }
+  aside select { width:100%; padding:6px; border-radius:8px; border:1px solid var(--line); background:#fff; }
+  .val { float:right; color:var(--ink); font-weight:600; }
+  .chk { display:flex; gap:6px; align-items:center; font-size:14px; color:var(--ink); margin:6px 0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chips label { margin:0; display:flex; gap:4px; align-items:center; color:var(--ink); font-size:13px; }
+  #map { height:420px; border-radius:12px; border:1px solid var(--line); }
+  .bar { display:flex; justify-content:space-between; align-items:center; margin:14px 0 8px; }
+  .bar select { padding:5px; border-radius:8px; border:1px solid var(--line); }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .card.hl { outline:3px solid var(--acc); }
+  .ph { position:relative; aspect-ratio: 4/3; background:#ddd; }
+  .ph img { width:100%; height:100%; object-fit:cover; display:block; }
+  .ph button { position:absolute; top:50%; transform:translateY(-50%); border:0; background:rgba(0,0,0,.45); color:#fff; width:30px; height:30px; border-radius:50%; cursor:pointer; font-size:16px; }
+  .ph .prev { left:6px } .ph .next { right:6px }
+  .ph .cnt { position:absolute; bottom:6px; right:8px; background:rgba(0,0,0,.55); color:#fff; font-size:12px; padding:1px 7px; border-radius:10px; }
+  .ph .min { position:absolute; top:8px; left:8px; background:var(--acc); color:#fff; font-weight:600; font-size:13px; padding:2px 8px; border-radius:10px; }
+  .body { padding:10px 12px 12px; display:flex; flex-direction:column; gap:4px; flex:1; }
+  .price { font-size:20px; font-weight:700; }
+  .meta { color:var(--mut); font-size:13px; }
+  .tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:2px; }
+  .tag { font-size:11px; padding:2px 7px; border-radius:10px; background:#eef2f1; color:#29524d; }
+  .tag.w { background:#fdf0e1; color:var(--warn); }
+  .card a.go { margin-top:auto; display:block; text-align:center; background:var(--ink); color:#fff; text-decoration:none; padding:8px; border-radius:8px; font-weight:600; }
+  .empty { color:var(--mut); padding:30px; text-align:center; }
+  @media (max-width: 800px) { .layout { grid-template-columns:1fr; } aside { position:static; } #map { height:300px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pisos en alquiler a ≤15 min andando del gimnasio</h1>
+  <div class="sub">CrossTraining 645 Retiro · C/ Fernán González 41 · <span id="stamp">cargando…</span></div>
+</header>
+<div class="layout">
+  <aside>
+    <label>Precio máximo <span class="val" id="vPrecio"></span></label>
+    <input type="range" id="fPrecio" min="800" max="1500" step="25" value="1500">
+    <label>Minutos a pie (máx.) <span class="val" id="vMin"></span></label>
+    <input type="range" id="fMin" min="3" max="25" step="1" value="15">
+    <label>m² mínimos <span class="val" id="vM2"></span></label>
+    <input type="range" id="fM2" min="30" max="90" step="5" value="30">
+    <label>Habitaciones</label>
+    <select id="fHab">
+      <option value="regla">2 hab, o 1 hab ≥ 55 m²</option>
+      <option value="2">Solo 2 hab</option>
+      <option value="1">Solo 1 hab</option>
+      <option value="todas">Todas</option>
+    </select>
+    <label>Planta mínima</label>
+    <select id="fPlanta">
+      <option value="1">1ª o más (sin bajos)</option>
+      <option value="2">2ª o más</option>
+      <option value="3">3ª o más</option>
+      <option value="0">Cualquiera</option>
+    </select>
+    <label>Tipo de alquiler</label>
+    <select id="fTemp">
+      <option value="larga">Solo larga estancia</option>
+      <option value="todas">Todos</option>
+      <option value="temp">Solo temporada</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="fExt"> Solo exterior</label>
+    <label class="chk"><input type="checkbox" id="fAsc"> Solo con ascensor</label>
+    <label class="chk"><input type="checkbox" id="fExacta"> Solo ubicación exacta</label>
+    <label>Portal</label>
+    <div class="chips" id="fPortal"></div>
+  </aside>
+  <main>
+    <div id="map"></div>
+    <div class="bar"><strong id="count"></strong>
+      <select id="sort">
+        <option value="min">Más cerca</option>
+        <option value="precio">Más barato</option>
+        <option value="m2">Más grande</option>
+        <option value="eurm2">€/m² más bajo</option>
+      </select>
+    </div>
+    <div id="grid"></div>
+  </main>
+</div>
+<script>
+const GYM = { lat: 40.420636, lon: -3.674300 };
+const $ = id => document.getElementById(id);
+let ALL = [], markers = {}, map, layer;
+
+function initMap() {
+  map = L.map('map').setView([GYM.lat, GYM.lon], 15);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  L.circle([GYM.lat, GYM.lon], { radius: 15 * 80 / 1.3, color: '#0f766e', weight: 1, fillOpacity: .06 }).addTo(map)
+    .bindTooltip('≈15 min a pie');
+  L.marker([GYM.lat, GYM.lon], { icon: L.divIcon({ html: '🏋️', className: '', iconSize: [24, 24] }) }).addTo(map).bindPopup('CrossTraining 645 Retiro');
+  layer = L.layerGroup().addTo(map);
+}
+
+function pass(p) {
+  if (p.precio > +$('fPrecio').value) return false;
+  if (p.minutos != null && p.minutos > +$('fMin').value) return false;
+  if ((p.m2 || 0) < +$('fM2').value) return false;
+  const h = $('fHab').value;
+  if (h === 'regla' && !(p.hab >= 2 || (p.hab === 1 && p.m2 >= 55))) return false;
+  if (h === '2' && p.hab !== 2) return false;
+  if (h === '1' && p.hab !== 1) return false;
+  const pl = +$('fPlanta').value;
+  if (pl > 0 && !(p.planta_num != null && p.planta_num >= pl)) return false;
+  const t = $('fTemp').value;
+  if (t === 'larga' && p.temporada) return false;
+  if (t === 'temp' && !p.temporada) return false;
+  if ($('fExt').checked && p.exterior !== true) return false;
+  if ($('fAsc').checked && p.ascensor !== true) return false;
+  if ($('fExacta').checked && p.ubicacion_aproximada) return false;
+  const portals = [...document.querySelectorAll('#fPortal input:checked')].map(i => i.value);
+  if (!portals.includes(p.portal)) return false;
+  return true;
+}
+
+function card(p) {
+  const fotos = p.fotos.length ? p.fotos : [''];
+  let i = 0;
+  const el = document.createElement('div');
+  el.className = 'card'; el.id = 'c' + p.id;
+  const tags = [];
+  if (p.temporada) tags.push('<span class="tag w">Temporada</span>');
+  if (p.ubicacion_aproximada) tags.push('<span class="tag w">Ubicación aproximada</span>');
+  if (p.exterior === true) tags.push('<span class="tag">Exterior</span>');
+  if (p.exterior === false) tags.push('<span class="tag">Interior</span>');
+  if (p.ascensor === true) tags.push('<span class="tag">Ascensor</span>');
+  if (p.ascensor === false) tags.push('<span class="tag w">Sin ascensor</span>');
+  if (p.garaje) tags.push('<span class="tag">Garaje</span>');
+  el.innerHTML = `
+    <div class="ph">
+      <img loading="lazy" referrerpolicy="no-referrer" alt="">
+      ${fotos.length > 1 ? '<button class="prev">‹</button><button class="next">›</button>' : ''}
+      <span class="cnt"></span>
+      ${p.minutos != null ? `<span class="min">${p.minutos} min</span>` : ''}
+    </div>
+    <div class="body">
+      <div class="price">${p.precio.toLocaleString('es-ES')} €/mes</div>
+      <div><strong>${p.hab} hab · ${p.m2 ?? '?'} m² · ${p.planta || 'planta ?'}</strong></div>
+      <div class="meta">${p.calle || p.titulo} · ${p.barrio}</div>
+      <div class="tags">${tags.join('')}</div>
+      <a class="go" href="${p.url}" target="_blank" rel="noopener">Ver anuncio en ${p.portal} ↗</a>
+    </div>`;
+  const img = el.querySelector('img'), cnt = el.querySelector('.cnt');
+  const show = () => { img.src = fotos[i]; cnt.textContent = fotos[0] ? `${i + 1}/${fotos.length}` : 'sin fotos'; };
+  el.querySelector('.prev')?.addEventListener('click', () => { i = (i - 1 + fotos.length) % fotos.length; show(); });
+  el.querySelector('.next')?.addEventListener('click', () => { i = (i + 1) % fotos.length; show(); });
+  el.addEventListener('mouseenter', () => markers[p.id]?.openPopup());
+  show();
+  return el;
+}
+
+function render() {
+  $('vPrecio').textContent = $('fPrecio').value + ' €';
+  $('vMin').textContent = $('fMin').value + ' min';
+  $('vM2').textContent = $('fM2').value + ' m²';
+  const s = $('sort').value;
+  const list = ALL.filter(pass).sort((a, b) =>
+    s === 'precio' ? a.precio - b.precio :
+    s === 'm2' ? (b.m2 || 0) - (a.m2 || 0) :
+    s === 'eurm2' ? a.precio / (a.m2 || 1) - b.precio / (b.m2 || 1) :
+    (a.minutos ?? 99) - (b.minutos ?? 99));
+  $('count').textContent = `${list.length} pisos`;
+  const g = $('grid'); g.innerHTML = '';
+  if (!list.length) g.innerHTML = '<div class="empty">Ningún piso con estos filtros.</div>';
+  list.forEach(p => g.appendChild(card(p)));
+  layer.clearLayers(); markers = {};
+  list.forEach(p => {
+    if (p.lat == null) return;
+    const m = L.circleMarker([p.lat, p.lon], { radius: 7, color: '#fff', weight: 2, fillColor: p.temporada ? '#b45309' : '#1d1d1f', fillOpacity: .9 })
+      .bindPopup(`<b>${p.precio} €</b> · ${p.hab} hab · ${p.m2} m²<br>${p.calle || ''}<br>${p.minutos} min · <a href="${p.url}" target="_blank" rel="noopener">anuncio ↗</a>`)
+      .on('click', () => { const c = $('c' + p.id); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.classList.add('hl'); setTimeout(() => c.classList.remove('hl'), 1500); } });
+    m.addTo(layer); markers[p.id] = m;
+  });
+}
+
+async function load() {
+  initMap();
+  const r = await fetch('data/listings.json?t=' + Date.now());
+  const data = await r.json();
+  ALL = data.listings;
+  const d = new Date(data.comprobado);
+  $('stamp').textContent = `${ALL.length} anuncios activos comprobados el ${d.toLocaleDateString('es-ES')} a las ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · fuentes: ${data.portales.join(', ')}`;
+  $('fPortal').innerHTML = data.portales.map(p => `<label><input type="checkbox" value="${p}" checked> ${p}</label>`).join('');
+  document.querySelectorAll('aside input, aside select, #sort').forEach(e => e.addEventListener('input', render));
+  render();
+}
+load().catch(e => { $('stamp').textContent = 'Error cargando datos: ' + e; });
+</script>
+</body>
+</html>
